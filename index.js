@@ -247,24 +247,54 @@ function isDuplicateCore(core, cores) {
   for (const c of cores) {
     if (c === core) return true
     const min = Math.min(c.length, core.length)
-    if (min >= 12 && c.slice(0, min) === core.slice(0, min)) return true
+    if (min >= 8 && c.slice(0, min) === core.slice(0, min)) return true
   }
   return false
 }
 
-/** Dedupe search sources by normalized URL and title. */
-function dedupeSources(sources) {
-  const seenUrls = new Set()
-  const cores = []
+/** Extract strong identity phrases from a localized hotspot: 《...》 titles and English words. */
+function hotspotEntities(h) {
+  const text = `${h.title} ${h.summary || ''}`
+  const titles = new Set()
+  const words = new Set()
+  for (const m of text.matchAll(/《([^》]{1,24})》/g)) {
+    const p = m[1].trim().toLowerCase()
+    if (p) titles.add(p)
+  }
+  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9]{4,}/g)) {
+    words.add(m[0].toLowerCase())
+  }
+  return { titles, words }
+}
+
+/** True when a hotspot shares a strong identity with any seen hotspot. */
+function isDuplicateEntities(ents, seenEntities) {
+  for (const prev of seenEntities) {
+    let strong = 0
+    let weak = 0
+    for (const t of ents.titles) if (prev.titles.has(t)) strong++
+    for (const w of ents.words) if (prev.words.has(w)) {
+      if (w.length >= 8) strong++
+      else weak++
+    }
+    if (strong >= 1 || weak >= 2) return true
+  }
+  return false
+}
+
+/** Dedupe localized hotspots by title and identity phrases (URL handled upstream). */
+function dedupeHotspots(hotspots) {
+  const seenCores = []
+  const seenEntities = []
   const result = []
-  for (const s of sources) {
-    const key = urlKey(s.url)
-    if (key && seenUrls.has(key)) continue
-    const core = titleCore(s.title)
-    if (core && isDuplicateCore(core, cores)) continue
-    if (key) seenUrls.add(key)
-    if (core) cores.push(core)
-    result.push(s)
+  for (const h of hotspots) {
+    const core = titleCore(h.title)
+    if (core && isDuplicateCore(core, seenCores)) continue
+    const ents = hotspotEntities(h)
+    if (isDuplicateEntities(ents, seenEntities)) continue
+    if (core) seenCores.push(core)
+    seenEntities.push(ents)
+    result.push(h)
   }
   return result
 }
@@ -490,6 +520,12 @@ export function apply(ctx) {
         const parsed = JSON.parse(await readFile(cachePath, 'utf8'))
         if (parsed && Array.isArray(parsed.hotspots)) {
           cache = { ...cache, hotspots: parsed.hotspots, refreshedAt: parsed.refreshedAt ?? null, searchError: parsed.searchError ?? null }
+          // Retroactive dedup: clean any duplicates already persisted in the cache.
+          const deduped = dedupeHotspots(cache.hotspots)
+          if (deduped.length !== cache.hotspots.length) {
+            cache.hotspots = deduped
+            await persist()
+          }
         }
       }
     } catch (error) {
@@ -547,16 +583,23 @@ export function apply(ctx) {
       if (Number.isNaN(parsed)) return true
       return parsed >= cutoff
     })
-    // Deduplicate by normalized URL and title, keep the first source's data.
-    const unique = dedupeSources(inWindow)
-    const hotspots = unique.map((source, rank) => {
+    // Cheap URL pre-dedup before the more expensive build/localize steps.
+    const seenUrls = new Set()
+    const urlDeduped = []
+    for (const source of inWindow) {
+      const key = urlKey(source.url)
+      if (key && seenUrls.has(key)) continue
+      if (key) seenUrls.add(key)
+      urlDeduped.push(source)
+    }
+    const hotspots = urlDeduped.map((source, rank) => {
       const title = source.title || ''
       const snippet = source.snippet || source.summary || ''
       const category = classify(title, snippet) ?? source.category
-      return buildHotspot(source, category, rank, unique.length, nowMs)
+      return buildHotspot(source, category, rank, urlDeduped.length, nowMs)
     })
-    const pool = composePool(hotspots)
-    await Promise.all(pool.map(async (h) => {
+    // Localize first so title/entity dedup runs on Simplified Chinese.
+    await Promise.all(hotspots.map(async (h) => {
       h.title = await localize(h.title, account)
       h.summary = await localize(h.summary, account)
       h.detail = await localize(h.detail, account)
@@ -565,7 +608,8 @@ export function apply(ctx) {
       h.netizenPoints = buildNetizenPoints(h)
       h.aiPoints = buildAiPoints(h)
     }))
-    return pool
+    // Dedupe by title and identity phrases, then compose the 70/30 board.
+    return composePool(dedupeHotspots(hotspots))
   }
 
   async function refresh() {
@@ -588,11 +632,13 @@ export function apply(ctx) {
     const cursor = (typeof cache.batchCursor === 'number' ? cache.batchCursor : 1) % QUERY_BATCHES.length
     const { sources } = await searchBatch(cursor)
     const pool = await buildPool(sources, nowMs)
-    const existing = new Set((cache.hotspots || []).map((h) => h.id))
+    const existingIds = new Set((cache.hotspots || []).map((h) => h.id))
     const existingCores = (cache.hotspots || []).map((h) => titleCore(h.title)).filter(Boolean)
+    const existingEntities = (cache.hotspots || []).map((h) => hotspotEntities(h))
     const fresh = pool.filter((h) => {
-      if (existing.has(h.id)) return false
-      return !isDuplicateCore(titleCore(h.title), existingCores)
+      if (existingIds.has(h.id)) return false
+      if (isDuplicateCore(titleCore(h.title), existingCores)) return false
+      return !isDuplicateEntities(hotspotEntities(h), existingEntities)
     })
     cache.hotspots = [...(cache.hotspots || []), ...fresh]
     cache.batchCursor = (cursor + 1) % QUERY_BATCHES.length
