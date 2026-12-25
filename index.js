@@ -226,6 +226,49 @@ function slug(id) {
   return createHash('sha1').update(id).digest('hex').slice(0, 16)
 }
 
+/** Normalize a URL for dedup: protocol + host + pathname, no query/fragment/trailing slash. */
+function urlKey(url) {
+  try {
+    const u = new URL(url)
+    return `${u.protocol}//${u.hostname}${u.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return String(url || '').trim().split(/[?#]/)[0].replace(/\/+$/, '')
+  }
+}
+
+/** Normalize a title for comparison: lowercase, drop punctuation/whitespace. */
+function titleCore(title) {
+  return String(title || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+/** True when `core` equals an existing core or shares a long prefix with one. */
+function isDuplicateCore(core, cores) {
+  if (!core) return false
+  for (const c of cores) {
+    if (c === core) return true
+    const min = Math.min(c.length, core.length)
+    if (min >= 12 && c.slice(0, min) === core.slice(0, min)) return true
+  }
+  return false
+}
+
+/** Dedupe search sources by normalized URL and title. */
+function dedupeSources(sources) {
+  const seenUrls = new Set()
+  const cores = []
+  const result = []
+  for (const s of sources) {
+    const key = urlKey(s.url)
+    if (key && seenUrls.has(key)) continue
+    const core = titleCore(s.title)
+    if (core && isDuplicateCore(core, cores)) continue
+    if (key) seenUrls.add(key)
+    if (core) cores.push(core)
+    result.push(s)
+  }
+  return result
+}
+
 /** An error that maps to a 4xx response instead of a server 500. */
 function httpError(message, status = 400) {
   const error = new Error(message)
@@ -504,15 +547,8 @@ export function apply(ctx) {
       if (Number.isNaN(parsed)) return true
       return parsed >= cutoff
     })
-    // Deduplicate by URL, keep the first source's data.
-    const seen = new Set()
-    const unique = []
-    for (const source of inWindow) {
-      const key = source.url.trim()
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      unique.push(source)
-    }
+    // Deduplicate by normalized URL and title, keep the first source's data.
+    const unique = dedupeSources(inWindow)
     const hotspots = unique.map((source, rank) => {
       const title = source.title || ''
       const snippet = source.snippet || source.summary || ''
@@ -553,7 +589,11 @@ export function apply(ctx) {
     const { sources } = await searchBatch(cursor)
     const pool = await buildPool(sources, nowMs)
     const existing = new Set((cache.hotspots || []).map((h) => h.id))
-    const fresh = pool.filter((h) => !existing.has(h.id))
+    const existingCores = (cache.hotspots || []).map((h) => titleCore(h.title)).filter(Boolean)
+    const fresh = pool.filter((h) => {
+      if (existing.has(h.id)) return false
+      return !isDuplicateCore(titleCore(h.title), existingCores)
+    })
     cache.hotspots = [...(cache.hotspots || []), ...fresh]
     cache.batchCursor = (cursor + 1) % QUERY_BATCHES.length
     await persist()
@@ -611,8 +651,9 @@ export function apply(ctx) {
     // Deduplicate by URL, cap the result, and localize the snippet text.
     const seen = new Set()
     const selected = points.filter((p) => {
-      if (seen.has(p.url)) return false
-      seen.add(p.url)
+      const key = urlKey(p.url)
+      if (key && seen.has(key)) return false
+      if (key) seen.add(key)
       return true
     }).slice(0, 8)
     const account = (Array.isArray(state.accounts) ? state.accounts : []).find((a) => a.enabled)
