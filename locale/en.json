@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ACG hotspot tracker",
+    "description": "Adds an \"ACG hotspot tracker\" entry to the sidebar. It searches the web for ACG-circle hotspots, mixes roughly 70% games with 30% other content, and lists the most recent hotspots from the last 5 days as a kanban board. Filter by time or tag, load more, manage tags, change the default draft directory, open a hotspot detail page with a cause–process–result analysis chain, reference links, netizen discussion points and extended angles, then generate a draft article that first states the event and then expresses a viewpoint, saved to the chosen directory."
+  }
+}
