@@ -1,13 +1,13 @@
 {
   "name": "dsh-acgnews-search",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "DeepSeek Harness 插件：ACG 圈热点追踪。侧栏入口搜索全网 ACG 热点（约七成游戏 / 三成其他），看板浏览、时间与标签筛选、加载更多、热点详情与起因-经过-结果分析链、网友讨论抓取、AI 延伸论点（按账号模型）、一键生成文章初稿。",
   "type": "module",
   "license": "MIT",
-  "author": "a810937481",
+  "author": "WanQiuMo",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/a810937481/dsh_acgnews_search.git"
+    "url": "git+https://github.com/WanQiuMo/dsh_acgnews_search.git"
   },
   "keywords": [
     "deepseek-harness",
@@ -31,7 +31,8 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "engines": { "dsh": "^0.3.0-rc.5" },
   "dsh": {

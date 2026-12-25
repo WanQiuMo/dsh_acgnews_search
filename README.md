@@ -22,7 +22,7 @@
 2. 填入仓库地址：
 
    ```
-   https://github.com/a810937481/dsh_acgnews_search.git
+   https://github.com/WanQiuMo/dsh_acgnews_search.git
    ```
 
 3. 安装并启用后，侧栏会出现【ACG圈热点追踪】入口。
@@ -30,7 +30,7 @@
 ### 方式二：npm 安装后由 DSH 选择 bundle
 
 ```bash
-npm install github:a810937481/dsh_acgnews_search
+npm install github:WanQiuMo/dsh_acgnews_search
 ```
 
 或发布到 npm 后：
